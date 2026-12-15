@@ -117,7 +117,7 @@ footer{max-width:1240px;margin:0 auto;padding:8px 16px 28px;color:var(--dim);fon
 footer a{color:var(--ink)}
 </style>
 <footer>
-  Live data from the <a href="https://transitstat.us" target="_blank" rel="noopener">Transitstat.us</a> Metra feed, which marks Holiday Trains for you. Positions and times come from Metra and may be delayed. Not affiliated with Metra. See <a href="https://metra.com/HolidayTrains" target="_blank" rel="noopener">metra.com/HolidayTrains</a> for the official schedule.
+  Live data from the <a href="https://transitstat.us" target="_blank" rel="noopener">Transitstat.us</a> Metra feed, which marks Holiday Trains for you. Track lines are from Metra's GTFS data. Positions and times come from Metra and may be delayed. Not affiliated with Metra. See <a href="https://metra.com/HolidayTrains" target="_blank" rel="noopener">metra.com/HolidayTrains</a> for the official schedule.
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -144,6 +144,8 @@ L.tileLayer('https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?
 }).addTo(map);
 const trainLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
+const lineLayer = L.layerGroup().addTo(map);
+let shapes = {};
 
 let data = null, stations = {}, lines = {}, lineF = '', showAll = false, selected = null, fitted = false, expanded = false;
 let markers = {};
@@ -225,6 +227,7 @@ function render() {
 
   if (!fitted) {
     let pts = shown.map(id => [trains[id].lat, trains[id].lon]);
+    if (!pts.length && lineF && shapes[lineF]) { const b = shapes[lineF].getBounds(); pts = [b.getSouthWest(), b.getNorthEast()]; }
     if (!pts.length && lineF && lines[lineF]) pts = (lines[lineF].stations || []).map(c => stations[c]).filter(st => st && st.lat).map(st => [st.lat, st.lon]);
     if (pts.length) { map.fitBounds(L.latLngBounds(pts).pad(0.2), {maxZoom: 12}); fitted = true; }
   }
@@ -296,13 +299,34 @@ function setLine(c) {
   lineF = c || ''; fitted = false; expanded = false; selected = null; routeLayer.clearLayers();
   try { localStorage.setItem('mht-line', lineF); } catch (e) {}
   try { history.replaceState(null, '', lineF ? '#' + lineF.toLowerCase() : location.pathname + location.search); } catch (e) {}
-  renderLines(); render();
+  renderLines(); styleLines(); render();
 }
 $('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setLine(b.dataset.l); });
 const fromHash = () => decodeURIComponent(location.hash.slice(1)).toUpperCase();
 window.addEventListener('hashchange', () => setLine(fromHash()));
 lineF = fromHash();
 if (!lineF) { try { lineF = localStorage.getItem('mht-line') || ''; } catch (e) {} }
+
+// Track shapes for every line (Metra GTFS, saved beside this page)
+function styleLines() {
+  for (const c in shapes) {
+    const on = !lineF || c === lineF;
+    shapes[c].setStyle({weight: lineF && on ? 5 : 3, opacity: on ? (lineF ? .95 : .6) : .12});
+    if (lineF && on) shapes[c].bringToFront();
+  }
+}
+fetch('metra-lines.geojson').then(r => r.json()).then(g => {
+  L.geoJSON(g, {
+    style: f => ({color: f.properties.color, weight: 3, opacity: .6}),
+    onEachFeature: (f, l) => {
+      shapes[f.properties.lineCode] = l;
+      l.bindTooltip(esc(f.properties.name), {sticky: true});
+      l.on('click', () => setLine(lineF === f.properties.lineCode ? '' : f.properties.lineCode));
+    }
+  }).addTo(lineLayer);
+  styleLines();
+  if (lineF && !fitted) render();
+}).catch(() => {});
 
 let busy = false;
 async function load() {
