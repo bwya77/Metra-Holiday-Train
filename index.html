@@ -48,6 +48,17 @@ h1 span{color:var(--red)}
 </header>
 
 <style>
+.fl{max-width:1240px;margin:0 auto;padding:14px 16px 0;display:flex;flex-wrap:wrap;gap:8px}
+.fl button{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:14px;font-weight:500}
+.fl button:hover{border-color:var(--dim)}
+.fl i{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none}
+.fl b{color:var(--gold)}
+.fl button[aria-pressed=true]{background:var(--ink);color:var(--deep);border-color:var(--ink)}
+.fl button[aria-pressed=true] b{color:var(--red)}
+</style>
+<nav class="fl" id="lines" aria-label="Filter by line"></nav>
+
+<style>
 main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 @media(min-width:900px){main{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}}
 .mapw{position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line);height:min(62vh,640px);min-height:340px}
@@ -69,8 +80,8 @@ main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-temp
   <div class="mapw">
     <div id="map" role="region" aria-label="Map of trains"></div>
     <div class="empty" id="empty" hidden>
-      <h2>No Holiday Train on the rails</h2>
-      <p>Nothing is flagged as a Holiday Train in Metra's feed right now. This page refreshes on its own every 30 seconds.</p>
+      <h2 id="eh">No Holiday Train on the rails</h2>
+      <p id="ep">Nothing is flagged as a Holiday Train in Metra's feed right now. This page refreshes on its own every 30 seconds.</p>
       <button class="btn" id="showall">Show all Metra trains</button>
     </div>
   </div>
@@ -134,7 +145,7 @@ L.tileLayer('https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?
 const trainLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 
-let data = null, stations = {}, showAll = false, selected = null, fitted = false, expanded = false;
+let data = null, stations = {}, lines = {}, lineF = '', showAll = false, selected = null, fitted = false, expanded = false;
 let markers = {};
 
 const fmtTime = ms => new Date(ms).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: TZ});
@@ -145,6 +156,8 @@ const mins = ms => {
 const runNo = id => id.includes('-') ? id.slice(id.indexOf('-') + 1) : id;
 const isHol = t => !!(t.extra && t.extra.holidayChristmas);
 const onMap = t => t.lat && t.lon && !t.deadMileage;
+const inLine = t => !lineF || t.lineCode === lineF;
+const lname = c => (lines[c] && (lines[c].lineNameLong || lines[c].lineNameShort)) || c;
 const upcoming = t => (t.predictions || []).filter(p => !p.noETA && p.actualETA > Date.now() - 60000);
 
 function icon(id, t) {
@@ -195,8 +208,8 @@ function render() {
   if (!data) return;
   const trains = data.trains;
   const ids = Object.keys(trains);
-  const hol = ids.filter(id => isHol(trains[id]));
-  const shown = showAll ? ids.filter(id => onMap(trains[id])) : hol.filter(id => onMap(trains[id]));
+  const hol = ids.filter(id => isHol(trains[id]) && inLine(trains[id]));
+  const shown = (showAll ? ids.filter(id => inLine(trains[id])) : hol).filter(id => onMap(trains[id]));
 
   // Update markers in place so the map doesn't flicker
   const keep = new Set(shown);
@@ -210,13 +223,15 @@ function render() {
     }
   });
 
-  if (!fitted && shown.length) {
-    const b = L.latLngBounds(shown.map(id => [trains[id].lat, trains[id].lon]));
-    map.fitBounds(b.pad(0.3), {maxZoom: 12});
-    fitted = true;
+  if (!fitted) {
+    let pts = shown.map(id => [trains[id].lat, trains[id].lon]);
+    if (!pts.length && lineF && lines[lineF]) pts = (lines[lineF].stations || []).map(c => stations[c]).filter(st => st && st.lat).map(st => [st.lat, st.lon]);
+    if (pts.length) { map.fitBounds(L.latLngBounds(pts).pad(0.2), {maxZoom: 12}); fitted = true; }
   }
 
   $('empty').hidden = showAll || hol.some(id => onMap(trains[id]));
+  $('eh').textContent = lineF ? `No Holiday Train on ${lname(lineF)}` : 'No Holiday Train on the rails';
+  $('ep').textContent = (lineF ? 'Nothing on this line is flagged as a Holiday Train right now.' : "Nothing is flagged as a Holiday Train in Metra's feed right now.") + ' This page refreshes on its own every 30 seconds.';
   if (selected && !trains[selected]) { selected = null; routeLayer.clearLayers(); }
   else if (selected) drawRoute(selected);
   renderList();
@@ -240,13 +255,14 @@ function card(id, t) {
 function renderList() {
   if (!data) return;
   const trains = data.trains;
-  let ids = Object.keys(trains).filter(id => showAll ? onMap(trains[id]) : isHol(trains[id]));
+  let ids = Object.keys(trains).filter(id => inLine(trains[id]) && (showAll ? onMap(trains[id]) : isHol(trains[id])));
   // Holiday trains first, then moving trains, then by next arrival
   const nextEta = id => (upcoming(trains[id])[0] || {}).actualETA || Infinity;
   ids.sort((a, b) => isHol(trains[b]) - isHol(trains[a]) || onMap(trains[b]) - onMap(trains[a]) || nextEta(a) - nextEta(b));
-  $('lt').textContent = showAll ? `All moving trains (${ids.length})` : `Holiday Trains (${ids.length})`;
+  $('lt').textContent = (lineF ? lname(lineF) + ' · ' : '') + (showAll ? `Moving trains (${ids.length})` : `Holiday Trains (${ids.length})`);
   if (!ids.length) {
-    $('list').innerHTML = '<p class="note">No Holiday Trains in the feed right now. They mostly run on Saturdays before Christmas, and some decorated sets run in regular service in December. Check back soon or turn on "Show all Metra trains".</p>';
+    $('list').innerHTML = showAll ? '<p class="note">No trains are moving on this line right now.</p>' :
+      `<p class="note">No Holiday Trains ${lineF ? 'on this line' : 'in the feed'} right now. They mostly run on Saturdays before Christmas, and some decorated sets run in regular service in December. Check back soon or turn on "Show all Metra trains".</p>`;
     return;
   }
   const limit = showAll && !expanded ? 25 : ids.length;
@@ -269,6 +285,25 @@ $('all').addEventListener('change', e => setAll(e.target.checked));
 $('showall').addEventListener('click', () => setAll(true));
 try { if (localStorage.getItem('mht-all') === '1') { showAll = true; $('all').checked = true; } } catch (e) {}
 
+// Line filter: chips, remembered choice, shareable #line links
+function renderLines() {
+  const codes = Object.keys(lines).sort((a, b) => lname(a).localeCompare(lname(b)));
+  const holLines = new Set(data ? Object.values(data.trains).filter(isHol).map(t => t.lineCode) : []);
+  $('lines').innerHTML = `<button data-l="" aria-pressed="${!lineF}">All lines</button>` + codes.map(c =>
+    `<button data-l="${esc(c)}" aria-pressed="${lineF === c}" style="--c:${hex(lines[c].routeColor)}"><i></i>${esc(lname(c))}${holLines.has(c) ? ' <b title="Holiday Train running">&#9733;</b>' : ''}</button>`).join('');
+}
+function setLine(c) {
+  lineF = c || ''; fitted = false; expanded = false; selected = null; routeLayer.clearLayers();
+  try { localStorage.setItem('mht-line', lineF); } catch (e) {}
+  try { history.replaceState(null, '', lineF ? '#' + lineF.toLowerCase() : location.pathname + location.search); } catch (e) {}
+  renderLines(); render();
+}
+$('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setLine(b.dataset.l); });
+const fromHash = () => decodeURIComponent(location.hash.slice(1)).toUpperCase();
+window.addEventListener('hashchange', () => setLine(fromHash()));
+lineF = fromHash();
+if (!lineF) { try { lineF = localStorage.getItem('mht-line') || ''; } catch (e) {} }
+
 let busy = false;
 async function load() {
   if (busy) return;
@@ -279,6 +314,11 @@ async function load() {
     const d = await r.json();
     data = {trains: d.trains || {}};
     stations = d.stations || stations;
+    if (d.lines && Object.keys(d.lines).length) {
+      lines = d.lines;
+      if (lineF && !lines[lineF]) lineF = '';
+    }
+    renderLines();
     const n = Object.values(data.trains).filter(isHol).length;
     const at = d.lastUpdated ? new Date(d.lastUpdated) : new Date();
     $('dot').className = 'dot live';
