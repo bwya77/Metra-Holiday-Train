@@ -81,7 +81,7 @@ main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-temp
     <div id="map" role="region" aria-label="Map of trains"></div>
     <div class="empty" id="empty" hidden>
       <h2 id="eh">No Holiday Train on the rails</h2>
-      <p id="ep">Nothing is flagged as a Holiday Train in Metra's feed right now. This page refreshes on its own every 30 seconds.</p>
+      <p id="ep">No Holiday Train is running right now.</p>
       <button class="btn" id="showall">Show all Metra trains</button>
     </div>
   </div>
@@ -113,11 +113,37 @@ aside h2{font-size:22px}
 </main>
 
 <style>
+.up{max-width:1240px;margin:0 auto;padding:12px 16px 28px}
+.up h2{font-size:28px;margin:8px 0 4px}
+.lede{color:var(--dim);margin:0;font-size:15px}
+.day{margin:22px 0 10px;font-size:19px;color:var(--gold)}
+.trips{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));align-items:start}
+.trip{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.trip[open]{border-color:var(--gold)}
+.trip summary{list-style:none;cursor:pointer;padding:12px 14px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center;min-height:44px}
+.trip summary::-webkit-details-marker{display:none}
+.tt{font:600 19px/1.1 Fredoka,sans-serif;grid-row:span 2;white-space:nowrap}
+.tl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tn{font-size:14px;color:var(--dim)}
+.tstops{margin:0;padding:0 14px 12px;list-style:none;font-size:14px}
+.tstops li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid #ffffff14}
+.tstops b{font-weight:500}
+.tstops span{color:var(--dim);white-space:nowrap}
+.golive{background:#4cd964;color:#06220f;border:0;border-radius:6px;padding:3px 9px;font-size:12px;font-weight:700;min-height:28px}
+#moredays{margin-top:14px;width:100%}
+</style>
+<section class="up" id="upcoming">
+  <h2>Upcoming Holiday Trains</h2>
+  <p class="lede" id="uplede">Metra's decorated trains in regular service. Tap a trip to see every stop.</p>
+  <div id="up"><p class="note">Loading schedule…</p></div>
+</section>
+
+<style>
 footer{max-width:1240px;margin:0 auto;padding:8px 16px 28px;color:var(--dim);font-size:13px}
 footer a{color:var(--ink)}
 </style>
 <footer>
-  Live data from the <a href="https://transitstat.us" target="_blank" rel="noopener">Transitstat.us</a> Metra feed, which marks Holiday Trains for you. Track lines are from Metra's GTFS data. Positions and times come from Metra and may be delayed. Not affiliated with Metra. See <a href="https://metra.com/HolidayTrains" target="_blank" rel="noopener">metra.com/HolidayTrains</a> for the official schedule.
+  Live data from the <a href="https://transitstat.us" target="_blank" rel="noopener">Transitstat.us</a> Metra feed, matched against <a href="https://metra.com/schedules/holiday-trains/BNSF" target="_blank" rel="noopener">Metra's Holiday Train schedule</a>. Track lines are from Metra's GTFS data. Positions and times come from Metra and may be delayed. Not affiliated with Metra. See <a href="https://metra.com/HolidayTrains" target="_blank" rel="noopener">metra.com/HolidayTrains</a> for the official schedule.
 </footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -156,7 +182,7 @@ const mins = ms => {
   return m <= 0 ? 'now' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
 };
 const runNo = id => id.includes('-') ? id.slice(id.indexOf('-') + 1) : id;
-const isHol = t => !!(t.extra && t.extra.holidayChristmas);
+const isHol = t => !!t.hol;
 const onMap = t => t.lat && t.lon && !t.deadMileage;
 const inLine = t => !lineF || t.lineCode === lineF;
 const lname = c => (lines[c] && (lines[c].lineNameLong || lines[c].lineNameShort)) || c;
@@ -208,6 +234,10 @@ function select(id, fly) {
 
 function render() {
   if (!data) return;
+  if (lastAt) {
+    const n = Object.values(data.trains).filter(isHol).length;
+    $('stat').textContent = `Live · updated ${lastAt.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: TZ})} · ${n} Holiday Train${n === 1 ? '' : 's'} in the feed`;
+  }
   const trains = data.trains;
   const ids = Object.keys(trains);
   const hol = ids.filter(id => isHol(trains[id]) && inLine(trains[id]));
@@ -234,7 +264,7 @@ function render() {
 
   $('empty').hidden = showAll || hol.some(id => onMap(trains[id]));
   $('eh').textContent = lineF ? `No Holiday Train on ${lname(lineF)}` : 'No Holiday Train on the rails';
-  $('ep').textContent = (lineF ? 'Nothing on this line is flagged as a Holiday Train right now.' : "Nothing is flagged as a Holiday Train in Metra's feed right now.") + ' This page refreshes on its own every 30 seconds.';
+  $('ep').textContent = (lineF ? 'No Holiday Train is running on this line right now.' : 'No Holiday Train is running right now.') + (nextTxt() || ' This page refreshes on its own every 30 seconds.');
   if (selected && !trains[selected]) { selected = null; routeLayer.clearLayers(); }
   else if (selected) drawRoute(selected);
   renderList();
@@ -265,7 +295,7 @@ function renderList() {
   $('lt').textContent = (lineF ? lname(lineF) + ' · ' : '') + (showAll ? `Moving trains (${ids.length})` : `Holiday Trains (${ids.length})`);
   if (!ids.length) {
     $('list').innerHTML = showAll ? '<p class="note">No trains are moving on this line right now.</p>' :
-      `<p class="note">No Holiday Trains ${lineF ? 'on this line' : 'in the feed'} right now. They mostly run on Saturdays before Christmas, and some decorated sets run in regular service in December. Check back soon or turn on "Show all Metra trains".</p>`;
+      `<p class="note">No Holiday Trains ${lineF ? 'on this line' : 'in the feed'} right now. See the upcoming schedule below, or turn on "Show all Metra trains".</p>`;
     return;
   }
   const limit = showAll && !expanded ? 25 : ids.length;
@@ -299,7 +329,7 @@ function setLine(c) {
   lineF = c || ''; fitted = false; expanded = false; selected = null; routeLayer.clearLayers();
   try { localStorage.setItem('mht-line', lineF); } catch (e) {}
   try { history.replaceState(null, '', lineF ? '#' + lineF.toLowerCase() : location.pathname + location.search); } catch (e) {}
-  renderLines(); styleLines(); render();
+  renderLines(); styleLines(); render(); renderUpcoming();
 }
 $('lines').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setLine(b.dataset.l); });
 const fromHash = () => decodeURIComponent(location.hash.slice(1)).toUpperCase();
@@ -328,7 +358,82 @@ fetch('metra-lines.geojson').then(r => r.json()).then(g => {
   if (lineF && !fitted) render();
 }).catch(() => {});
 
-let busy = false;
+// Holiday Train schedule, saved from metra.com/schedules/holiday-trains
+let sched = null, holKeys = new Set(), upDays = 3;
+const CT = '-06:00'; // Central Standard Time; the season ends before daylight saving starts
+const dayBase = d => Date.parse(d + 'T00:00:00' + CT);
+const svcDate = t => { const v = (t.extra && t.extra.startDate) || ''; return v.length === 8 ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}` : ''; };
+const sname = c => (sched && sched.stations[c]) || (stations[c] && stations[c].stationName) || c;
+function markHol() {
+  if (!data) return;
+  for (const id in data.trains) {
+    const t = data.trains[id];
+    t.hol = !!(t.extra && t.extra.holidayChristmas) || holKeys.has(`${t.lineCode}|${runNo(id)}|${svcDate(t)}`);
+  }
+}
+function instances() {
+  if (!sched) return [];
+  const now = Date.now(), out = [];
+  for (const t of sched.trips) {
+    if (lineF && t.l !== lineF) continue;
+    for (const d of t.dates) {
+      const b = dayBase(d), end = b + t.s[t.s.length - 1][1] * 60000;
+      if (end > now) out.push({t, d, b, start: b + t.s[0][1] * 60000, end});
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+function dayLabel(ms) {
+  const f = x => new Date(x).toLocaleDateString('en-US', {timeZone: TZ});
+  if (f(ms) === f(Date.now())) return 'Today';
+  if (f(ms) === f(Date.now() + 864e5)) return 'Tomorrow';
+  return new Date(ms).toLocaleDateString('en-US', {timeZone: TZ, weekday: 'long', month: 'short', day: 'numeric'});
+}
+function nextTxt() {
+  const i = instances().find(x => x.start > Date.now());
+  if (!i) return '';
+  const dl = dayLabel(i.start);
+  return ` Next one leaves ${sname(i.t.s[0][0])} at ${fmtTime(i.start)} ${/^(Today|Tomorrow)$/.test(dl) ? dl.toLowerCase() : 'on ' + dl} (${lname(i.t.l)} train ${i.t.n}).`;
+}
+function renderUpcoming() {
+  const box = $('up');
+  if (!sched) return;
+  const open = new Set([...box.querySelectorAll('details[open]')].map(x => x.dataset.k));
+  const idx = {};
+  if (data) for (const id in data.trains) { const t = data.trains[id]; if (onMap(t)) idx[`${t.lineCode}|${runNo(id)}|${svcDate(t)}`] = id; }
+  const all = instances();
+  if (!all.length) { box.innerHTML = `<p class="note">No more Holiday Trains on the schedule${lineF ? ' for ' + esc(lname(lineF)) : ''}.</p>`; return; }
+  const days = [];
+  for (const i of all) { const lab = dayLabel(i.start); let g = days[days.length - 1]; if (!g || g.lab !== lab) days.push(g = {lab, items: []}); g.items.push(i); }
+  box.innerHTML = days.slice(0, upDays).map(g => `<h3 class="day">${esc(g.lab)}</h3><div class="trips">${g.items.map(i => {
+    const k = `${i.t.l}|${i.t.n}|${i.d}`, lid = idx[k], l = lines[i.t.l] || {};
+    const bg = l.routeColor ? hex(l.routeColor) : '#33524a', fg = l.routeTextColor ? hex(l.routeTextColor) : '#ffffff';
+    return `<details class="trip" data-k="${esc(k)}"${open.has(k) ? ' open' : ''}><summary>
+      <span class="tt">${esc(fmtTime(i.start))}</span>
+      <span class="tl"><span class="chip" style="background:${bg};color:${fg}">${esc(lname(i.t.l))}</span>${lid ? ` <button class="golive" data-id="${esc(lid)}">Live on map</button>` : ''}</span>
+      <span class="tn">Train ${esc(i.t.n)} · ${esc(sname(i.t.s[0][0]))} to ${esc(sname(i.t.s[i.t.s.length - 1][0]))}, arrives ${esc(fmtTime(i.end))}</span>
+    </summary><ol class="tstops">${i.t.s.map(x => `<li><b>${esc(sname(x[0]))}</b><span>${esc(fmtTime(i.b + x[1] * 60000))}</span></li>`).join('')}</ol></details>`;
+  }).join('')}</div>`).join('') + (days.length > upDays ? '<button class="more" id="moredays">Show more days</button>' : '');
+}
+$('up').addEventListener('click', e => {
+  if (e.target.closest('#moredays')) { upDays += 4; renderUpcoming(); return; }
+  const b = e.target.closest('.golive');
+  if (b && data && data.trains[b.dataset.id]) {
+    e.preventDefault();
+    select(b.dataset.id, true);
+    document.querySelector('.mapw').scrollIntoView({behavior: 'smooth', block: 'center'});
+  }
+});
+fetch('holiday-schedule.json').then(r => r.json()).then(sc => {
+  sched = sc;
+  holKeys = new Set(sc.trips.flatMap(t => t.dates.map(d => `${t.l}|${t.n}|${d}`)));
+  const g = new Date(sc.generated);
+  if (!isNaN(g)) $('uplede').textContent = `From Metra's Holiday Train schedule, saved ${g.toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: TZ})}. These decorated trains run in regular service. Tap a trip to see every stop.`;
+  markHol(); render(); renderUpcoming();
+}).catch(() => { $('up').innerHTML = '<p class="note">The Holiday Train schedule could not be loaded.</p>'; });
+setInterval(renderUpcoming, 60000);
+
+let busy = false, lastAt = null;
 async function load() {
   if (busy) return;
   busy = true;
@@ -337,17 +442,16 @@ async function load() {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     data = {trains: d.trains || {}};
+    markHol();
     stations = d.stations || stations;
     if (d.lines && Object.keys(d.lines).length) {
       lines = d.lines;
       if (lineF && !lines[lineF]) lineF = '';
     }
     renderLines();
-    const n = Object.values(data.trains).filter(isHol).length;
-    const at = d.lastUpdated ? new Date(d.lastUpdated) : new Date();
+    lastAt = d.lastUpdated ? new Date(d.lastUpdated) : new Date();
     $('dot').className = 'dot live';
-    $('stat').textContent = `Live · updated ${at.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: TZ})} · ${n} Holiday Train${n === 1 ? '' : 's'} in the feed`;
-    render();
+    render(); renderUpcoming();
   } catch (err) {
     $('dot').className = 'dot err';
     $('stat').textContent = 'Could not reach the live feed. Retrying…';
