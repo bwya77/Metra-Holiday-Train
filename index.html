@@ -35,6 +35,8 @@ h1 span{color:var(--red)}
 @keyframes pulse{70%{box-shadow:0 0 0 8px #4cd96400}}
 .tog{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 14px;min-height:44px}
 .tog input{width:18px;height:18px;accent-color:var(--red)}
+.tgs{display:flex;gap:8px;flex-wrap:wrap}
+#snowc{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2000;display:none}
 </style>
 <header>
   <div class="lights" id="lights"></div>
@@ -43,7 +45,10 @@ h1 span{color:var(--red)}
       <h1>Metra <span>Holiday Train</span> Tracker</h1>
       <div class="status"><span class="dot" id="dot"></span><span id="stat">Connecting to live feed…</span></div>
     </div>
-    <label class="tog"><input type="checkbox" id="all"> Show all Metra trains</label>
+    <div class="tgs">
+      <label class="tog"><input type="checkbox" id="snow"> Snow</label>
+      <label class="tog"><input type="checkbox" id="all"> Show all Metra trains</label>
+    </div>
   </div>
 </header>
 
@@ -52,7 +57,8 @@ h1 span{color:var(--red)}
 .fl button{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:14px;font-weight:500}
 .fl button:hover{border-color:var(--dim)}
 .fl i{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none}
-.fl b{color:var(--gold)}
+.fl b{color:var(--gold);font-weight:600}
+.fl .lg{align-self:center;color:var(--dim);font-size:13px;padding:0 4px}
 .fl button[aria-pressed=true]{background:var(--ink);color:var(--deep);border-color:var(--ink)}
 .fl button[aria-pressed=true] b{color:var(--red)}
 </style>
@@ -321,9 +327,10 @@ try { if (localStorage.getItem('mht-all') === '1') { showAll = true; $('all').ch
 // Line filter: chips, remembered choice, shareable #line links
 function renderLines() {
   const codes = Object.keys(lines).sort((a, b) => lname(a).localeCompare(lname(b)));
-  const holLines = new Set(data ? Object.values(data.trains).filter(isHol).map(t => t.lineCode) : []);
+  const holLines = new Set(data ? Object.values(data.trains).filter(t => isHol(t) && onMap(t)).map(t => t.lineCode) : []);
   $('lines').innerHTML = `<button data-l="" aria-pressed="${!lineF}">All lines</button>` + codes.map(c =>
-    `<button data-l="${esc(c)}" aria-pressed="${lineF === c}" style="--c:${hex(lines[c].routeColor)}"><i></i>${esc(lname(c))}${holLines.has(c) ? ' <b title="Holiday Train running">&#9733;</b>' : ''}</button>`).join('');
+    `<button data-l="${esc(c)}" aria-pressed="${lineF === c}" style="--c:${hex(lines[c].routeColor)}"><i></i>${esc(lname(c))}${holLines.has(c) ? ' <b>&#9733; Live</b>' : ''}</button>`).join('') +
+    (holLines.size ? '<span class="lg">&#9733; Live means a Holiday Train is running on that line right now.</span>' : '');
 }
 function setLine(c) {
   lineF = c || ''; fitted = false; expanded = false; selected = null; routeLayer.clearLayers();
@@ -429,7 +436,7 @@ fetch('holiday-schedule.json').then(r => r.json()).then(sc => {
   holKeys = new Set(sc.trips.flatMap(t => t.dates.map(d => `${t.l}|${t.n}|${d}`)));
   const g = new Date(sc.generated);
   if (!isNaN(g)) $('uplede').textContent = `From Metra's Holiday Train schedule, saved ${g.toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: TZ})}. These decorated trains run in regular service. Tap a trip to see every stop.`;
-  markHol(); render(); renderUpcoming();
+  markHol(); renderLines(); render(); renderUpcoming();
 }).catch(() => { $('up').innerHTML = '<p class="note">The Holiday Train schedule could not be loaded.</p>'; });
 setInterval(renderUpcoming, 60000);
 
@@ -463,6 +470,116 @@ load();
 setInterval(() => { if (!document.hidden) load(); }, POLL);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 setInterval(renderList, 20000); // keep "in X min" fresh between polls
+}
+</script>
+<canvas id="snowc" aria-hidden="true"></canvas>
+<script>
+{
+// Optional snow. Flakes settle on the top edges of the map, cards, buttons and headings.
+const SEL = 'h1, .mapw, #list .card, .trip, .fl button, .tog, .more, .btn, aside h2, .up h2, .day, .empty';
+const cv = document.getElementById('snowc'), cx = cv.getContext('2d'), box = document.getElementById('snow');
+const COL = 3, MAXH = 14;
+let on = false, raf = 0, W = 0, H = 0, flakes = [], surf = [], dirty = true, lastScan = 0;
+let keyed = new Map(), loose = new WeakMap();
+
+function pile(el, w) {
+  const k = el.dataset.id || el.dataset.k || el.dataset.l;
+  const n = Math.max(2, Math.ceil(w / COL));
+  const key = k != null ? el.tagName + '|' + k : null;
+  let a = key ? keyed.get(key) : loose.get(el);
+  if (!a || a.length !== n) {
+    const b = new Float32Array(n);
+    if (a) b.set(a.subarray(0, Math.min(n, a.length)));
+    a = b;
+    if (key) keyed.set(key, a); else loose.set(el, a);
+  }
+  return a;
+}
+function scan() {
+  surf = [];
+  for (const el of document.querySelectorAll(SEL)) {
+    if (el.hidden) continue;
+    let r, dy = 0;
+    if (/^H\d$/.test(el.tagName)) { // headings: settle on the letters, not the whole box
+      const rg = document.createRange(); rg.selectNodeContents(el); r = rg.getBoundingClientRect();
+      dy = parseFloat(getComputedStyle(el).fontSize) * .25;
+    } else r = el.getBoundingClientRect();
+    if (r.width < 8 || r.top < -MAXH || r.top > H) continue;
+    surf.push({x: r.left, y: r.top + dy, w: r.width, a: pile(el, r.width)});
+  }
+  dirty = false; lastScan = performance.now();
+}
+function deposit(a, i, amt) {
+  const n = a.length;
+  const cap = j => MAXH * Math.min(1, (Math.min(j, n - 1 - j) + 1) / 5); // rounded ends
+  const add = (j, v) => { if (j >= 0 && j < n) a[j] = Math.min(cap(j), a[j] + v); };
+  add(i, amt); add(i - 1, amt * .5); add(i + 1, amt * .5); add(i - 2, amt * .2); add(i + 2, amt * .2);
+  for (const j of [i - 1, i + 1]) { // let steep piles slide
+    if (j >= 0 && j < n && a[i] - a[j] > 1.5) { const d = (a[i] - a[j]) / 2; a[i] -= d / 2; a[j] = Math.min(cap(j), a[j] + d / 2); }
+  }
+}
+function make(anywhere) {
+  const r = .9 + Math.random() * 2.1;
+  return {x: Math.random() * W, y: anywhere ? Math.random() * H : -5 - Math.random() * 30, r, vy: .45 + r * .35, vx: (Math.random() - .5) * .3, ph: Math.random() * 6.28};
+}
+function resize() {
+  W = innerWidth; H = innerHeight;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  cv.width = W * dpr; cv.height = H * dpr;
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const want = Math.round(Math.min(170, W * H / 8000));
+  while (flakes.length < want) flakes.push(make(true));
+  flakes.length = want;
+  dirty = true;
+}
+function frame(t) {
+  if (!on) return;
+  if (dirty || t - lastScan > 300) scan();
+  cx.clearRect(0, 0, W, H);
+  cx.fillStyle = '#f4f8ff';
+  cx.shadowColor = 'rgba(0,0,0,.3)'; cx.shadowBlur = 3; cx.shadowOffsetY = 1;
+  for (const s of surf) {
+    const a = s.a;
+    let any = false; for (let i = 0; i < a.length; i++) if (a[i] > .3) { any = true; break; }
+    if (!any) continue;
+    cx.beginPath(); cx.moveTo(s.x, s.y + 1);
+    for (let i = 0; i < a.length; i++) cx.lineTo(s.x + Math.min(s.w, i * COL + COL / 2), s.y + 1 - a[i]);
+    cx.lineTo(s.x + s.w, s.y + 1); cx.closePath(); cx.fill();
+  }
+  cx.shadowColor = 'transparent';
+  cx.fillStyle = 'rgba(255,255,255,.88)';
+  cx.beginPath();
+  for (const f of flakes) {
+    f.ph += .02; f.x += f.vx + Math.sin(f.ph) * .35; f.y += f.vy;
+    let landed = false;
+    for (const s of surf) {
+      if (f.x < s.x || f.x >= s.x + s.w) continue;
+      const i = Math.min(s.a.length - 1, ((f.x - s.x) / COL) | 0);
+      const top = s.y - s.a[i];
+      if (f.y >= top && f.y - f.vy - 1 <= top) {
+        if (s.a[i] < MAXH - .2) { deposit(s.a, i, f.r * .55); landed = true; }
+        break;
+      }
+    }
+    if (landed || f.y > H + 5 || f.x < -10 || f.x > W + 10) Object.assign(f, make(false));
+    else { cx.moveTo(f.x + f.r, f.y); cx.arc(f.x, f.y, f.r, 0, 6.283); }
+  }
+  cx.fill();
+  raf = requestAnimationFrame(frame);
+}
+function setSnow(v) {
+  on = v; box.checked = v;
+  cv.style.display = v ? 'block' : 'none';
+  try { localStorage.setItem('mht-snow', v ? '1' : '0'); } catch (e) {}
+  cancelAnimationFrame(raf);
+  if (v) { resize(); raf = requestAnimationFrame(frame); }
+  else { cx.clearRect(0, 0, W, H); keyed = new Map(); loose = new WeakMap(); }
+}
+box.addEventListener('change', () => setSnow(box.checked));
+addEventListener('scroll', () => { dirty = true; }, {passive: true});
+addEventListener('resize', () => { if (on) resize(); });
+let saved = null; try { saved = localStorage.getItem('mht-snow'); } catch (e) {}
+setSnow(saved === '1');
 }
 </script>
 </body>
